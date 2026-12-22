@@ -146,6 +146,18 @@ make lint            # gofumpt + golangci-lint + bun fmt on Markdown
 make fmt             # apply gofumpt + bun fmt
 ```
 
+`make lint` and `make fmt` depend on `bun-install`, which runs
+`bun install --frozen-lockfile` on every `make` and changes nothing when the
+install is current. It installs the Bun that `package.json` pins for this
+platform in its `@oven/bun-*` entry, so `bun fmt` formats the same way
+everywhere. The install runs the pinned Bun when `node_modules` already holds it
+at that version, and otherwise a `bun` on `PATH` outside `node_modules`, which
+the first install in a checkout therefore needs. Before it installs, make checks
+that `package.json` has an entry for this platform and that `packageManager`
+names its version. A build whose binary does not run fails with a message to
+remove its `package.json` and run make again, then `bun pm cache rm` if that
+fails; make does not repair it. The install's report goes to stderr.
+
 Cross-cutting conventions follow
 [shields/right-answers](https://github.com/shields/right-answers).
 Project-specific design notes are in [docs/design.md](docs/design.md);

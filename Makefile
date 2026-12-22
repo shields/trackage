@@ -21,7 +21,7 @@
 #     invoked through `go tool ...` so a fresh checkout needs nothing
 #     beyond a working Go toolchain.
 
-.PHONY: all build test coverage coverage-check lint lint-go lint-mod lint-md fmt fmt-go fmt-md hooks run clean
+.PHONY: all build test coverage coverage-check lint lint-go lint-mod lint-md fmt fmt-go fmt-md setup hooks run clean
 
 GO ?= go
 COVERAGE_FILE ?= coverage.out
@@ -60,8 +60,8 @@ lint-go:
 lint-mod:
 	$(GO) mod tidy -diff
 
-lint-md:
-	bun fmt --no-script --check '**/*.md'
+lint-md: bun-install
+	$(BUN) fmt --no-script --check '**/*.md'
 
 fmt: fmt-go fmt-md
 
@@ -69,8 +69,10 @@ fmt-go:
 	$(GO) tool gofumpt -w .
 	$(GO) mod tidy
 
-fmt-md:
-	bun fmt --no-script '**/*.md'
+fmt-md: bun-install
+	$(BUN) fmt --no-script '**/*.md'
+
+setup: bun-install
 
 hooks:
 	$(GO) tool lefthook install
@@ -80,6 +82,7 @@ run:
 
 clean:
 	rm -f $(COVERAGE_FILE) trackage
+	rm -rf node_modules
 
 .PHONY: actions-lock-install actions-lock actions-lock-verify-local actions-lock-verify
 
@@ -94,3 +97,28 @@ actions-lock-verify-local:
 
 actions-lock-verify:
 	gh actions-lock --verify
+
+# package.json pins Bun as its platform builds. Recipes run this machine's as
+# $(BUN) because GNU Make 3.81, which macOS ships, finds a recipe's command on
+# the PATH it started with; the scripts that recipes run get the exported PATH.
+BUN_BUILD := bun-$(shell uname -sm | LC_ALL=C tr 'A-Z ' 'a-z-' | sed 's/arm64/aarch64/; s/x86_64/x64/')
+BUN := $(CURDIR)/node_modules/@oven/$(BUN_BUILD)/bin/bun
+BUN_VERSION := $(or $(shell sed -n 's/.*"@oven\/$(BUN_BUILD)":[[:space:]]*"\([^"]*\)".*/\1/p' package.json),none)
+export PATH := $(dir $(BUN)):$(PATH)
+
+# Every target that runs Bun depends on bun-install, which runs on every make:
+# bun install finds what is out of date and changes nothing otherwise. bun.lock
+# is a prerequisite because, with no lockfile, bun install --frozen-lockfile
+# installs whatever it resolves and succeeds. CI bootstraps from packageManager,
+# so it must equal the pinned version. The install runs the pinned build when it
+# is current and otherwise a Bun from outside node_modules, since the build it
+# replaces may be broken or too old to read bun.lock. Its report goes to stderr
+# so that stdout carries only the output of the targets that depend on it. bun
+# install only warns when a download fails and keeps an older build, so the
+# version is checked afterwards. The recipe deletes nothing in node_modules,
+# since another make's install may be writing the build.
+.PHONY: bun-install
+bun-install: bun.lock
+	@grep -q '"packageManager":[[:space:]]*"bun@$(BUN_VERSION)"' package.json || { echo "package.json must pin @oven/$(BUN_BUILD) and set packageManager to bun@ that version." >&2; exit 1; }
+	@if test "$$($(BUN) --version 2>/dev/null)" = "$(BUN_VERSION)"; then $(BUN) install --frozen-lockfile >&2; else PATH='$(subst ','\'',$(subst $(dir $(BUN)):,,$(PATH)))' bun install --frozen-lockfile >&2; fi
+	@test "$$($(BUN) --version 2>/dev/null)" = "$(BUN_VERSION)" || { echo "bun install did not install Bun $(BUN_VERSION) at $(BUN). Remove node_modules/@oven/$(BUN_BUILD)/package.json and run make again; if that fails, run bun pm cache rm first." >&2; exit 1; }

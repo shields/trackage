@@ -40,6 +40,9 @@ jobs:
           go-version-file: go.mod
 
       - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
       - run: make actions-lock-install
         env:
           GH_TOKEN: ${{ github.token }}
