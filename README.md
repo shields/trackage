@@ -142,8 +142,8 @@ enum is small and where the load-bearing edges are.
 make build           # go build ./...
 make test            # go test -race ./...
 make coverage-check  # enforce 100% statement coverage
-make lint            # gofumpt + golangci-lint + Prettier on Markdown
-make fmt             # apply gofumpt + Prettier
+make lint            # gofumpt + golangci-lint + bun fmt on Markdown
+make fmt             # apply gofumpt + bun fmt
 ```
 
 Cross-cutting conventions follow

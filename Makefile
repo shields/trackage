@@ -60,8 +60,8 @@ lint-go:
 lint-mod:
 	$(GO) mod tidy -diff
 
-lint-md: node_modules
-	bunx prettier --check '**/*.md'
+lint-md:
+	bun fmt --no-script --check '**/*.md'
 
 fmt: fmt-go fmt-md
 
@@ -69,15 +69,8 @@ fmt-go:
 	$(GO) tool gofumpt -w .
 	$(GO) mod tidy
 
-fmt-md: node_modules
-	bunx prettier --write '**/*.md'
-
-# Install the pinned Prettier (and any future dev deps) from the lockfile so
-# Markdown formatting is reproducible. --frozen-lockfile fails if package.json
-# and bun.lock have drifted out of sync.
-node_modules: package.json bun.lock
-	bun install --frozen-lockfile
-	@touch node_modules
+fmt-md:
+	bun fmt --no-script '**/*.md'
 
 hooks:
 	$(GO) tool lefthook install
@@ -87,7 +80,6 @@ run:
 
 clean:
 	rm -f $(COVERAGE_FILE) trackage
-	rm -rf node_modules
 
 .PHONY: actions-lock-install actions-lock actions-lock-verify-local actions-lock-verify
 
