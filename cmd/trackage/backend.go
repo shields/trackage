@@ -20,12 +20,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	"msrl.dev/trackage"
 	"msrl.dev/trackage/backend/easypost"
 	"msrl.dev/trackage/backend/seventeentrack"
 	"msrl.dev/trackage/backend/shippo"
 	"msrl.dev/trackage/backend/trackingmore"
+	"msrl.dev/trackage/backend/uspsiv"
 )
 
 // Sentinel errors returned by backend resolution. They wrap the
@@ -41,12 +43,15 @@ var (
 
 // backendInfo describes one supported backend for help / discovery.
 // Name is the canonical id (used as --backend value); DisplayName is the
-// vendor's own casing for human-facing output. Build accepts an
-// optional *http.Client; nil means "let the backend pick a default".
+// vendor's own casing for human-facing output. KeyHint is the format of
+// the API key when it is not a single opaque token, and empty otherwise.
+// Build accepts an optional *http.Client; nil means "let the backend pick
+// a default".
 type backendInfo struct {
 	Name        string
 	DisplayName string
 	EnvKey      string
+	KeyHint     string
 	Build       func(apiKey string, httpClient *http.Client) trackage.Tracker
 }
 
@@ -73,6 +78,14 @@ var backendRegistry = []backendInfo{
 		Name: "trackingmore", DisplayName: "TrackingMore", EnvKey: "TRACKINGMORE_API_KEY",
 		Build: func(k string, c *http.Client) trackage.Tracker {
 			return trackingmore.New(trackingmore.Config{APIKey: k, HTTPClient: c})
+		},
+	},
+	{
+		Name: "usps_iv", DisplayName: "USPS Informed Visibility", EnvKey: "USPS_IV_API_KEY",
+		KeyHint: "username:password",
+		Build: func(k string, c *http.Client) trackage.Tracker {
+			username, password, _ := strings.Cut(k, ":")
+			return uspsiv.New(uspsiv.Config{Username: username, Password: password, HTTPClient: c})
 		},
 	},
 }

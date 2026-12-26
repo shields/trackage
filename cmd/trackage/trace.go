@@ -20,8 +20,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // traceWriter is the sink for the TRACKAGE_TRACE wire log. Stderr in
@@ -44,9 +46,13 @@ func traceEnabled() bool {
 // newTraceClient returns an *http.Client whose transport logs requests
 // and responses to traceWriter. Bodies are read into memory and
 // replayed for the wrapped transport, so the upstream call is
-// unaffected; large response bodies are echoed in full.
+// unaffected; large response bodies are echoed in full. The timeout is
+// that of the client each backend makes for itself.
 func newTraceClient() *http.Client {
-	return &http.Client{Transport: newTraceTransport(http.DefaultTransport, traceWriter)}
+	return &http.Client{
+		Transport: newTraceTransport(http.DefaultTransport, traceWriter),
+		Timeout:   30 * time.Second,
+	}
 }
 
 func newTraceTransport(inner http.RoundTripper, w io.Writer) http.RoundTripper {
@@ -65,12 +71,23 @@ type traceTransport struct {
 // new header name MUST update this map or the API key will leak into
 // the trace output.
 var sensitiveHeaders = map[string]struct{}{
-	"authorization":       {}, // shippo (ShippoToken) and easypost (Basic)
+	"authorization":       {}, // shippo (ShippoToken), easypost (Basic), and usps_iv (Bearer)
 	"cookie":              {},
 	"proxy-authorization": {},
 	"set-cookie":          {},
 	"17token":             {}, // seventeentrack
 	"tracking-api-key":    {}, // trackingmore
+}
+
+// sensitiveBodyFields matches the JSON members that carry credentials in
+// usps_iv's login request and response. The closing quote is optional so
+// that a value cut off by a body-read error still matches.
+var sensitiveBodyFields = regexp.MustCompile(
+	`(?s)("(?:username|password|access_token|refresh_token)"\s*:\s*)"(?:[^"\\]|\\.)*"?`,
+)
+
+func redactBody(body []byte) []byte {
+	return sensitiveBodyFields.ReplaceAll(body, []byte(`$1"<redacted>"`))
 }
 
 func (t *traceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -98,7 +115,7 @@ func (t *traceTransport) logRequest(req *http.Request) {
 	t.emitf("> %s %s %s\n", req.Method, req.URL, req.Proto)
 	t.writeHeaders(">", req.Header)
 	t.emitf(">\n")
-	if req.Body == nil {
+	if req.Body == nil || req.Body == http.NoBody {
 		t.emitf("\n")
 		return
 	}
@@ -108,7 +125,7 @@ func (t *traceTransport) logRequest(req *http.Request) {
 		t.emitf("> error reading body for trace: %v\n", err)
 	}
 	if len(body) > 0 {
-		t.emitf("> %s\n", body)
+		t.emitf("> %s\n", redactBody(body))
 	}
 	t.emitf("\n")
 	req.Body = newTraceBody(body, err)
@@ -135,7 +152,7 @@ func (t *traceTransport) logResponse(resp *http.Response) {
 		t.emitf("< error reading body for trace: %v\n", err)
 	}
 	if len(body) > 0 {
-		t.emitf("< %s\n", body)
+		t.emitf("< %s\n", redactBody(body))
 	}
 	t.emitf("\n")
 	resp.Body = newTraceBody(body, err)

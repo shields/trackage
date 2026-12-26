@@ -42,7 +42,8 @@ If --carrier is omitted, trackage runs its local detector first. If the
 detector can't identify the carrier and the chosen backend supports
 auto-detect (EasyPost, 17Track, TrackingMore), the backend will try to
 infer it. Shippo requires an explicit carrier and will return an error
-otherwise.`,
+otherwise. USPS Informed Visibility (usps_iv) tracks only USPS letters and
+flats, by Intelligent Mail barcode, and needs no carrier.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			number := args[0]
@@ -65,7 +66,8 @@ otherwise.`,
 		},
 	}
 	cmd.Flags().StringVarP(&carrier, "carrier", "c", "", "carrier hint (canonical id or backend-native code)")
-	cmd.Flags().StringVar(&apiKey, "api-key", "", "API key (defaults to env var, creds_store, or config.toml)")
+	cmd.Flags().StringVar(&apiKey, "api-key", "",
+		"API key, or username:password for usps_iv (defaults to env var, creds_store, or config.toml)")
 	return cmd
 }
 
@@ -116,10 +118,10 @@ func writePretty(w io.Writer, backend string, t *trackage.Tracking) error {
 // formatTime renders a Tracking timestamp for the pretty CLI output.
 // Backends tag wall-clock values the carrier emitted without a zone
 // with a FixedZone named "local" (TrackingMore v4 checkpoint_date,
-// EasyPost datetime when datetime_local is absent). We deliberately do
-// not use time.Local — time.Parse aliases that location when a parsed
-// offset matches the user's machine zone, which would mask real
-// carrier-supplied timestamps as zoneless.
+// EasyPost datetime when datetime_local is absent, usps_iv
+// scan_date_time). We deliberately do not use time.Local — time.Parse
+// aliases that location when a parsed offset matches the user's machine
+// zone, which would mask real carrier-supplied timestamps as zoneless.
 func formatTime(t time.Time) string {
 	if t.Location().String() == "local" {
 		return t.Format("2006-01-02 15:04") + " local"
@@ -137,7 +139,7 @@ func friendlyBackendError(backend string, err error) error {
 	case errors.Is(err, trackage.ErrNotFound):
 		return fmt.Errorf("%s: tracking number not found: %w", backend, err)
 	case errors.Is(err, trackage.ErrAuth):
-		return fmt.Errorf("%s: authentication failed (check API key): %w", backend, err)
+		return fmt.Errorf("%s: authentication failed (check the API key and its permissions): %w", backend, err)
 	case errors.Is(err, trackage.ErrRateLimited):
 		return fmt.Errorf("%s: rate limited (back off and retry): %w", backend, err)
 	case errors.Is(err, trackage.ErrCarrierRequired):

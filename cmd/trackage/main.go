@@ -88,7 +88,7 @@ func newRoot(cfg config) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringP("backend", "b", "",
-		"backend to use: shippo, easypost, 17track, trackingmore (env: TRACKAGE_BACKEND)")
+		"backend to use: shippo, easypost, 17track, trackingmore, usps_iv (env: TRACKAGE_BACKEND)")
 	root.PersistentFlags().Bool("json", false, "emit JSON instead of pretty output")
 
 	root.AddCommand(newTrackCmd(cfg))

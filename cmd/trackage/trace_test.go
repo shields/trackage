@@ -26,6 +26,7 @@ import (
 
 	"msrl.dev/trackage"
 	"msrl.dev/trackage/backend/easypost"
+	"msrl.dev/trackage/backend/uspsiv"
 )
 
 // roundTripperFunc adapts a function to http.RoundTripper.
@@ -161,6 +162,23 @@ func TestTraceTransportNoBodies(t *testing.T) {
 	}
 }
 
+func TestTraceTransportKeepsNoBody(t *testing.T) {
+	t.Parallel()
+	inner := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		// net/http sends any other empty body as an extra HTTP/2 frame.
+		if r.Body != http.NoBody {
+			t.Errorf("inner saw body %T, want http.NoBody", r.Body)
+		}
+		return &http.Response{StatusCode: http.StatusNoContent}, nil
+	})
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/", http.NoBody)
+	resp, err := newTraceTransport(inner, io.Discard).RoundTrip(req)
+	defer closeIfPossible(resp)
+	if err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+}
+
 func TestTraceTransportInnerError(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
@@ -236,7 +254,7 @@ func TestTraceTransportResponseBodyReadError(t *testing.T) {
 func TestSensitiveHeadersRedacted(t *testing.T) {
 	t.Parallel()
 	for _, h := range []string{
-		"Authorization",    // shippo, easypost
+		"Authorization",    // shippo, easypost, usps_iv
 		"17token",          // seventeentrack
 		"Tracking-Api-Key", // trackingmore
 		"Cookie",
@@ -258,6 +276,7 @@ func TestTraceRedactsBackendAuthHeaders(t *testing.T) {
 		header, value string
 	}{
 		{"Authorization", "ShippoToken shippo-secret"},
+		{"Authorization", "Bearer usps-iv-secret"},
 		{"17token", "seventeentrack-secret"},
 		{"Tracking-Api-Key", "trackingmore-secret"},
 	}
@@ -287,11 +306,80 @@ func TestTraceRedactsBackendAuthHeaders(t *testing.T) {
 	}
 }
 
+func TestRedactBody(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, in, want string }{
+		{
+			"login request", `{"username":"me","password":"pw","scope":"x"}`,
+			`{"username":"<redacted>","password":"<redacted>","scope":"x"}`,
+		},
+		{
+			"login reply", `{"access_token" : "abc==", "expires_in": 900,` + "\n" + `"refresh_token":` + "\n" + `"def"}`,
+			`{"access_token" : "<redacted>", "expires_in": 900,` + "\n" + `"refresh_token":` + "\n" + `"<redacted>"}`,
+		},
+		{"escaped quote", `{"password":"a\"b\\","x":"y"}`, `{"password":"<redacted>","x":"y"}`},
+		{"cut off in the value", `{"access_token":"abc`, `{"access_token":"<redacted>"`},
+		{"cut off in an escape", `{"access_token":"abc\`, `{"access_token":"<redacted>"\`},
+		{"other fields", `{"message":"password","token_type":"Bearer"}`, `{"message":"password","token_type":"Bearer"}`},
+		{"not JSON", `<html>password</html>`, `<html>password</html>`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := string(redactBody([]byte(c.in))); got != c.want {
+				t.Errorf("redactBody(%s) = %s, want %s", c.in, got, c.want)
+			}
+		})
+	}
+}
+
+func TestTraceHidesInformedVisibilityCredentials(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /oauth/authenticate", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		for _, want := range []string{`"username":"iv-user"`, `"password":"iv-\"pass:word"`} {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("login body lacks %s", want)
+			}
+		}
+		_, _ = w.Write([]byte(`{"access_token":"iv-access","expires_in":900,"refresh_token":"iv-refresh"}`))
+	})
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer iv-access" {
+			t.Errorf("Authorization = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"data":{"scans":[]},"message":null}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	var trace bytes.Buffer
+	tr := uspsiv.New(uspsiv.Config{
+		Username: "iv-user", Password: `iv-"pass:word`, BaseURL: srv.URL, AuthURL: srv.URL,
+		HTTPClient: &http.Client{Transport: newTraceTransport(http.DefaultTransport, &trace)},
+	})
+	if _, err := tr.Track(context.Background(), "", "00123456789012345678"); err != nil {
+		t.Fatalf("Track: %v", err)
+	}
+	for _, secret := range []string{"iv-user", "pass:word", "iv-access", "iv-refresh"} {
+		if strings.Contains(trace.String(), secret) {
+			t.Errorf("trace leaks %q:\n%s", secret, trace.String())
+		}
+	}
+	if !strings.Contains(trace.String(), `"scans":[]`) {
+		t.Errorf("trace lacks the lookup reply:\n%s", trace.String())
+	}
+}
+
 func TestNewTraceClientWrapsDefaultTransport(t *testing.T) {
 	t.Parallel()
 	got := newTraceClient()
 	if _, ok := got.Transport.(*traceTransport); !ok {
 		t.Errorf("Transport = %T, want *traceTransport", got.Transport)
+	}
+	if got.Timeout == 0 {
+		t.Error("the client has no timeout")
 	}
 }
 

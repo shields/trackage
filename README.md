@@ -17,7 +17,8 @@ limitations under the License.
 # trackage
 
 A CLI and Go library that tracks parcels across multiple shipping providers
-behind a single interface. Supports Shippo, EasyPost, 17Track, and TrackingMore.
+behind a single interface. Supports Shippo, EasyPost, 17Track, TrackingMore, and
+USPS Informed Visibility.
 
 ## Install
 
@@ -61,7 +62,10 @@ Set `TRACKAGE_TRACE=1` to dump the raw HTTP request and response (curl-style) to
 stderr for any upstream API call. Every credential-bearing header is redacted:
 `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and each
 backend's own auth header (17Track's `17token`, TrackingMore's
-`Tracking-Api-Key`). Stdout is unchanged, so `--json | jq …` keeps working with
+`Tracking-Api-Key`). So are the `username`, `password`, `access_token`, and
+`refresh_token` fields in the bodies of the USPS Informed Visibility login.
+Everything else in a body is printed, including the parcel's data and the text
+of an error reply. Stdout is unchanged, so `--json | jq …` keeps working with
 tracing on.
 
 Pass `--carrier=<id>` to force a carrier hint. Omitted, trackage detects the
@@ -70,6 +74,34 @@ FedEx 12/15-digit, DHL Express 10–11-digit, and any
 [UPU S10](<https://en.wikipedia.org/wiki/S10_(UPU_standard)>) national number),
 and otherwise lets the backend auto-detect. Shippo requires an explicit carrier
 and will error if neither the detector nor the caller supplies one.
+
+### USPS letters and flats
+
+The `usps_iv` backend tracks letters and flats by Intelligent Mail barcode. Pass
+all the digits of the printed barcode without spaces, including the routing ZIP
+Code at the end if it has one: 20, 25, 29, or 31 digits.
+
+```sh
+trackage login usps_iv        # asks for username:password
+trackage track --backend=usps_iv 0024310753219160736237660321839
+```
+
+It needs a USPS
+[Business Customer Gateway](https://gateway.usps.com/eAdmin/view/signin) account
+that holds the Informed Visibility (IV-MTR) service as its Business Service
+Administrator (BSA) or a BSA delegate, and it has these limits:
+
+- It returns scans only for mail whose Mailer ID the account owns or has been
+  delegated, and only for 30 days after each scan.
+- `delivered` means that USPS inferred delivery from the carrier's route, and
+  appears only for mail submitted with electronic documentation. Other mail
+  stays `in_transit` after its last sortation scan.
+- USPS gives scan times without a time zone. The default output marks them
+  `local`; `--json` ends them in `Z`, which here does not mean UTC.
+- It does not return Business Reply Mail.
+- `unknown` means that USPS returned no data. The piece may not have been
+  scanned yet, or the barcode may be incomplete, or the USPS lookup may have
+  timed out, so try again later.
 
 ## Library
 
@@ -95,8 +127,8 @@ func main() {
 ```
 
 Every backend implements the same `trackage.Tracker` interface. Adapters live
-under `backend/shippo`, `backend/easypost`, `backend/seventeentrack`, and
-`backend/trackingmore`.
+under `backend/shippo`, `backend/easypost`, `backend/seventeentrack`,
+`backend/trackingmore`, and `backend/uspsiv`.
 
 ## Credentials
 
@@ -105,7 +137,7 @@ order:
 
 1. `--api-key` flag
 2. `<BACKEND>_API_KEY` env var (`SHIPPO_API_KEY`, `EASYPOST_API_KEY`,
-   `SEVENTEENTRACK_API_KEY`, `TRACKINGMORE_API_KEY`)
+   `SEVENTEENTRACK_API_KEY`, `TRACKINGMORE_API_KEY`, `USPS_IV_API_KEY`)
 3. `creds_store` in `config.toml` — shells out to
    [`docker-credential-<store>`](https://github.com/docker/docker-credential-helpers)
    with the URL `https://trackage.invalid/<backend>`. The same helpers Docker,
@@ -114,6 +146,9 @@ order:
    `osxkeychain` on macOS, `secretservice` on Linux, `wincred` on Windows — and
    silently falls through to rung 4 when that helper isn't installed.
 4. `api_keys.<backend>` in `config.toml` (plaintext)
+
+For `usps_iv`, the API key is the Business Customer Gateway sign-in written as
+`username:password`. The password may contain colons; the username may not.
 
 To stash a key in your OS keychain (set `creds_store` explicitly to override the
 per-OS default), run:

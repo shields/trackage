@@ -106,7 +106,8 @@ type Event struct {
 // Track fetches (and, where required by the backend, registers) the
 // current state of a parcel. Carrier must be a canonical trackage id;
 // pass the empty string to ask backends that support it (EasyPost,
-// 17Track, TrackingMore) to auto-detect the carrier from the number.
+// 17Track, TrackingMore) to auto-detect the carrier from the number. USPS
+// Informed Visibility accepts only "usps" or the empty string.
 type Tracker interface {
 	Track(ctx context.Context, carrier, number string) (*Tracking, error)
 
