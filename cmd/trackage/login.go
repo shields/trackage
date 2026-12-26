@@ -96,14 +96,19 @@ can be scripted, e.g. ` + "`echo $KEY | trackage login shippo`" + `.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			backend := args[0]
-			if _, ok := backendByName(backend); !ok {
+			info, ok := backendByName(backend)
+			if !ok {
 				return fmt.Errorf("%w %q (run `trackage backends` to list)", errUnknownBackend, backend)
 			}
 			store, err := resolveCredsStore(credsStore, cfg.CredsStore)
 			if err != nil {
 				return err
 			}
-			key, err := readSecret(fmt.Sprintf("API key for %s: ", backend))
+			prompt := fmt.Sprintf("API key for %s: ", backend)
+			if info.KeyHint != "" {
+				prompt = fmt.Sprintf("Credentials for %s (%s): ", backend, info.KeyHint)
+			}
+			key, err := readSecret(prompt)
 			if err != nil {
 				return err
 			}

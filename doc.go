@@ -15,9 +15,9 @@
 // Package trackage is a unified Go library for tracking parcels across
 // multiple shipping providers.
 //
-// trackage normalizes four backends (Shippo, EasyPost, 17Track, TrackingMore)
-// behind a single [Tracker] interface so application code does not have to
-// care which provider returned a given update.
+// trackage normalizes five backends (Shippo, EasyPost, 17Track, TrackingMore,
+// USPS Informed Visibility) behind a single [Tracker] interface so application
+// code does not have to care which provider returned a given update.
 //
 // # Quick start
 //

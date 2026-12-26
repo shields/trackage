@@ -106,7 +106,9 @@ func TestBackendsCmd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d", code)
 	}
-	for _, want := range []string{"Shippo", "EasyPost", "17Track", "TrackingMore", "KEY SOURCE"} {
+	for _, want := range []string{
+		"Shippo", "EasyPost", "17Track", "TrackingMore", "USPS Informed Visibility", "KEY SOURCE",
+	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout missing %q: %s", want, stdout)
 		}
@@ -123,8 +125,8 @@ func TestBackendsCmdJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(rows) != 4 {
-		t.Errorf("got %d rows, want 4", len(rows))
+	if len(rows) != 5 {
+		t.Errorf("got %d rows, want 5", len(rows))
 	}
 	// Every row should carry the human-readable name.
 	for _, r := range rows {
@@ -199,7 +201,9 @@ func TestBackendsCmdKeySourceFromConfig(t *testing.T) {
 //nolint:paralleltest // mutates execCommand seam
 func TestBackendsCmdListErrorWarnsAndProceeds(t *testing.T) {
 	withFakeHelper(t, "list-error")
-	for _, env := range []string{"SHIPPO_API_KEY", "EASYPOST_API_KEY", "SEVENTEENTRACK_API_KEY", "TRACKINGMORE_API_KEY"} {
+	for _, env := range []string{
+		"SHIPPO_API_KEY", "EASYPOST_API_KEY", "SEVENTEENTRACK_API_KEY", "TRACKINGMORE_API_KEY", "USPS_IV_API_KEY",
+	} {
 		t.Setenv(env, "")
 	}
 	stdout, stderr, code := runRootCfg(t, config{CredsStore: "fake"}, "backends")
@@ -470,6 +474,29 @@ func TestAllBackendBuildersWork(t *testing.T) {
 		if tr.Name() != b.Name {
 			t.Errorf("%s.Name() = %q, want %q", b.Name, tr.Name(), b.Name)
 		}
+	}
+}
+
+func TestInformedVisibilityKeySplitsAtFirstColon(t *testing.T) {
+	t.Parallel()
+	info, ok := backendByName("usps_iv")
+	if !ok {
+		t.Fatal("usps_iv should be a known backend")
+	}
+	var got map[string]string
+	errStop := errors.New("stop")
+	client := &http.Client{Transport: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		if err := json.UnmarshalRead(r.Body, &got); err != nil {
+			t.Errorf("login body: %v", err)
+		}
+		return nil, errStop
+	})}
+	tr := info.Build("user:pass:word", client)
+	if _, err := tr.Track(context.Background(), "", "00123456789012345678"); !errors.Is(err, errStop) {
+		t.Fatalf("Track: %v", err)
+	}
+	if got["username"] != "user" || got["password"] != "pass:word" {
+		t.Errorf("login sent username %q and password %q", got["username"], got["password"])
 	}
 }
 

@@ -173,6 +173,27 @@ func TestLoginCmdSuccess(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // mutates readSecret + execCommand seams
+func TestLoginCmdPrompt(t *testing.T) {
+	withReadSecret(t, true, "the-key", nil)
+	withFakeHelper(t, "store-ok")
+	origStderr := stderrWriter
+	t.Cleanup(func() { stderrWriter = origStderr })
+	for backend, want := range map[string]string{
+		"shippo":  "API key for shippo: \n",
+		"usps_iv": "Credentials for usps_iv (username:password): \n",
+	} {
+		var stderrBuf bytes.Buffer
+		stderrWriter = &stderrBuf
+		if _, stderr, code := runRootCfg(t, config{CredsStore: "fake"}, "login", backend); code != 0 {
+			t.Fatalf("login %s: exit code = %d, stderr = %q", backend, code, stderr)
+		}
+		if got := stderrBuf.String(); got != want {
+			t.Errorf("login %s prompt = %q, want %q", backend, got, want)
+		}
+	}
+}
+
 //nolint:paralleltest // mutates readSecret seams
 func TestLoginCmdUnknownBackend(t *testing.T) {
 	withReadSecret(t, false, "key", nil)

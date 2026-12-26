@@ -26,7 +26,7 @@ The library exposes only five statuses: `pending`, `in_transit`, `delivered`,
 `exception`, `unknown`. Backend-specific detail belongs in `Tracking.Substatus`
 (a free-form string carrying the upstream's own code verbatim) and
 `Tracking.Raw` (the full upstream JSON). Do not grow the canonical enum without
-checking back — every new value has to be mapped from four upstream
+checking back — every new value has to be mapped from five upstream
 vocabularies, and the small set is the contract callers depend on.
 
 ## Carrier identification
@@ -56,6 +56,40 @@ For 17Track specifically, `Track()` always does `register + gettrackinfo`. The
 "already registered" error (`-18019901`) is not billed and is swallowed silently
 before the get. For TrackingMore, `Track()` POSTs `/trackings/create`; on meta
 `4101` ("tracking already exists") it falls back to `GET /trackings/get`.
+
+`usps_iv` registers nothing, but USPS may have no data for a mailpiece until its
+first scan, and it has recorded that the lookup can answer "Barcode not found"
+when it has timed out. A not-found reply is therefore `StatusUnknown`, not
+`ErrNotFound`.
+
+## USPS Informed Visibility
+
+`usps_iv` tracks letters and flats by Intelligent Mail barcode (IMb), which no
+other backend can. It serves one carrier, so `carriers.go` has no column for it.
+`DetectCarrier` does not recognize an IMb: reporting one as `usps` would send it
+to package backends that cannot track it. A number that is not 20, 25, 29, or 31
+digits long is refused with `ErrInvalidIMb` before any request, because
+otherwise most package numbers would read as `unknown` forever.
+
+IV-MTR has no status field. The adapter derives the status from each scan's
+operation code:
+
+- `delivered` is operation code 517, the "logical delivery event". USPS infers
+  it from the carrier's progress along the route; nobody scanned the piece at
+  the address. It exists only for mail submitted with electronic documentation.
+  Other mail stays `in_transit` after its last sortation scan.
+- `exception` is any active code used only for return to sender, and it outranks
+  a later 517, which would not mean delivery to the addressee. Forwarding codes
+  stay `in_transit`, and so do the customs and Postal Inspection Service hold
+  codes, since most held mail is released without the recipient doing anything.
+
+IV-MTR signs in with a username and password, and every other backend has one
+API key. The credential chain below holds one string per backend, so for
+`usps_iv` that string is `username:password`, split at the first colon. The
+adapter logs in on a `Tracker`'s first lookup and again shortly before the token
+expires. `Track` does not retry after USPS rejects a token or password, since
+repeated failures could lock the account. It does not remember the rejection
+either, so each later `Track` with a wrong password sends it again.
 
 ## CLI output format is explicit, never inferred
 
@@ -98,6 +132,9 @@ Each backend ships its own timestamp shape:
   with a literal `Z` tacked on (carrier-local mislabeled as UTC). The adapter
   prefers `datetime_local` and only falls back to `datetime` when the former is
   empty (some test-mode events have no geocode and so no localized value).
+- **USPS Informed Visibility** — single field `scan_date_time`, documented
+  without an offset (`"2018-06-06T11:44:32"`) or a stated time zone. It gets the
+  same `local` sentinel as TrackingMore. An offset, if one is present, is kept.
 
 ## Credential resolution
 
@@ -170,8 +207,9 @@ need to mock an external binary.
 
 ## Per-backend research
 
-Each of the four supported backends (Shippo, EasyPost, 17Track, TrackingMore)
-has a notes file under [`docs/research/`](research/). Re-read the relevant file
-before changing a backend's status mapping, carrier translation, auth flow, or
-error handling — the upstream APIs disagree on essentially every dimension and
-the differences are documented there, not in the upstream docs alone.
+Each of the five supported backends (Shippo, EasyPost, 17Track, TrackingMore,
+USPS Informed Visibility) has a notes file under [`docs/research/`](research/).
+Re-read the relevant file before changing a backend's status mapping, carrier
+translation, auth flow, or error handling — the upstream APIs disagree on
+essentially every dimension and the differences are documented there, not in the
+upstream docs alone.
