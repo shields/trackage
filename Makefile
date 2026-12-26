@@ -18,8 +18,7 @@
 #   * Makefile is the entry point for build / test / lint / fmt.
 #   * gofumpt formats; golangci-lint v2 lints.
 #   * Both tools are pulled in via `go tool` directives in go.mod and
-#     invoked through `go tool ...` so a fresh checkout needs nothing
-#     beyond a working Go toolchain.
+#     invoked through `go tool ...`, so neither is installed separately.
 
 .PHONY: all build test coverage coverage-check lint lint-go lint-mod lint-md fmt fmt-go fmt-md setup hooks run clean
 
@@ -32,10 +31,10 @@ build:
 	$(GO) build ./...
 
 test:
-	$(GO) test -race ./...
+	CGO_ENABLED=1 $(GO) test -race ./...
 
 coverage:
-	$(GO) test -race -coverprofile=$(COVERAGE_FILE) -covermode=atomic ./...
+	CGO_ENABLED=1 $(GO) test -race -coverprofile=$(COVERAGE_FILE) -covermode=atomic ./...
 	@LC_ALL=C awk 'NR>1{t+=$$2;if($$3>0)c+=$$2} \
 	  END{printf "Coverage: %.1f%% (%d/%d statements)\n",(t>0?100*c/t:0),c,t}' $(COVERAGE_FILE)
 
