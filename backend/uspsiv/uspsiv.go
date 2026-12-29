@@ -21,6 +21,9 @@
 // owns or has been delegated, for 30 days after each scan. It does not
 // return Business Reply Mail through this lookup.
 //
+// IV-MTR gives scan times without a UTC offset. They are in the time zone of
+// the facility, which this package finds from its ZIP Code.
+//
 // API reference: the IV-MTR API Developer Toolkit, linked from
 // https://postalpro.usps.com/informedvisibility/APItoolkit
 package uspsiv
@@ -72,8 +75,9 @@ var ErrInvalidIMb = errors.New("usps_iv: want an Intelligent Mail barcode of 20,
 
 var reIMb = regexp.MustCompile(`^(?:[0-9]{20}|[0-9]{25}|[0-9]{29}|[0-9]{31})$`)
 
-// unknownZone tags a scan time that has no UTC offset. The CLI prints times in
-// a zone with this name as local, or as UTC with --json.
+// unknownZone tags a scan time that has no UTC offset, from a facility whose
+// time zone is unknown. The CLI prints times in a zone with this name as local,
+// or without an offset in JSON.
 var unknownZone = time.FixedZone("local", 0)
 
 // Config configures a USPS Informed Visibility tracker.
@@ -372,16 +376,14 @@ func normalize(number string, reply *lookupReply, raw []byte) *trackage.Tracking
 
 	for _, s := range reply.Data.Scans {
 		out.Events = append(out.Events, trackage.Event{
-			Time:        parseTime(s.Time),
+			Time:        parseTime(s.Time, zoneOf(s.FacilityZIP)),
 			Status:      mapCode(s.code()),
 			Substatus:   s.code(),
 			Description: s.MailPhase,
 			Location:    s.location(),
 		})
 	}
-	slices.SortStableFunc(out.Events, func(a, b trackage.Event) int {
-		return a.Time.Compare(b.Time)
-	})
+	sortEvents(out.Events)
 	hasStatus := func(status trackage.Status) bool {
 		return slices.ContainsFunc(out.Events, func(e trackage.Event) bool { return e.Status == status })
 	}
@@ -403,12 +405,25 @@ func normalize(number string, reply *lookupReply, raw []byte) *trackage.Tracking
 	}
 
 	for _, date := range []string{reply.Data.AnticipatedDelivery, reply.Data.ExpectedDelivery} {
-		if eta := parseTime(date); !eta.IsZero() {
+		if eta := parseTime(date, unknownZone); !eta.IsZero() {
 			out.EstDelivery = &eta
 			break
 		}
 	}
 	return out
+}
+
+// sortEvents puts events in chronological order. An event in unknownZone is not
+// at a known instant, so if there is one, all are ordered by wall clock.
+func sortEvents(events []trackage.Event) {
+	compare := time.Time.Compare
+	if slices.ContainsFunc(events, func(e trackage.Event) bool { return e.Time.Location() == unknownZone }) {
+		const wallClock = "2006-01-02T15:04:05.000000000"
+		compare = func(a, b time.Time) int {
+			return strings.Compare(a.Format(wallClock), b.Format(wallClock))
+		}
+	}
+	slices.SortStableFunc(events, func(a, b trackage.Event) int { return compare(a.Time, b.Time) })
 }
 
 // mapCode translates an operation code, with or without its leading zeros,
@@ -427,15 +442,15 @@ func mapCode(code string) trackage.Status {
 }
 
 // parseTime accepts a scan time with or without a UTC offset, and a bare
-// date, which becomes midnight UTC. It returns the zero time for anything
-// else.
-func parseTime(s string) time.Time {
+// date, which becomes midnight UTC. A scan time without an offset is taken to
+// be in zone. It returns the zero time for anything else.
+func parseTime(s string, zone *time.Location) time.Time {
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z0700", time.DateOnly} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return t
 		}
 	}
-	if t, err := time.ParseInLocation("2006-01-02T15:04:05", s, unknownZone); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02T15:04:05", s, zone); err == nil {
 		return t
 	}
 	return time.Time{}

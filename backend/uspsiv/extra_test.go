@@ -46,7 +46,7 @@ func TestParseTime(t *testing.T) {
 		{"2026-01-02", "2026-01-02T00:00:00 UTC"},
 	}
 	for _, c := range cases {
-		got := parseTime(c.in)
+		got := parseTime(c.in, unknownZone)
 		if s := got.Format("2006-01-02T15:04:05 MST"); s != c.want && got.Format("2006-01-02T15:04:05 -0700") != c.want {
 			t.Errorf("parseTime(%q) = %q, want %q", c.in, s, c.want)
 		}
@@ -55,8 +55,75 @@ func TestParseTime(t *testing.T) {
 		}
 	}
 	for _, in := range []string{"", "garbage"} {
-		if got := parseTime(in); !got.IsZero() {
+		if got := parseTime(in, unknownZone); !got.IsZero() {
 			t.Errorf("parseTime(%q) = %v, want zero", in, got)
+		}
+	}
+}
+
+func TestZoneOf(t *testing.T) {
+	t.Parallel()
+	for zip, want := range map[string]string{
+		"00501":      "America/New_York",
+		"00802":      "America/Puerto_Rico",
+		"11256":      "America/New_York",
+		"32401":      "America/Chicago",
+		"37421":      "America/New_York",
+		"57701":      "America/Denver",
+		"60607":      "America/Chicago",
+		"79910":      "America/Denver",
+		"85026":      "America/Phoenix",
+		"86515":      "America/Denver",
+		"89199":      "America/Los_Angeles",
+		"94188":      "America/Los_Angeles",
+		"94188-0001": "America/Los_Angeles",
+		"96820":      "Pacific/Honolulu",
+		"96910":      "Pacific/Guam",
+		"99530":      "America/Anchorage",
+		"99546":      "America/Adak",
+		"09012":      "local",
+		"34002":      "local",
+		"96201":      "local",
+		"":           "local",
+		"501":        "local",
+		"K1A0B1":     "local",
+	} {
+		if got := zoneOf(zip).String(); got != want {
+			t.Errorf("zoneOf(%q) = %q, want %q", zip, got, want)
+		}
+	}
+}
+
+func TestMustLoadZonePanics(t *testing.T) {
+	t.Parallel()
+	defer func() {
+		if recover() == nil {
+			t.Error("no panic for an unknown time zone")
+		}
+	}()
+	mustLoadZone("America/Nowhere")
+}
+
+func TestEventOrder(t *testing.T) {
+	t.Parallel()
+	const eastern, pacific = `{"scan_event_code":"1","scan_facility_zip":"11256","scan_date_time":"2026-01-02T10:00:00"}`,
+		`{"scan_event_code":"2","scan_facility_zip":"94188","scan_date_time":"2026-01-02T09:00:00"}`
+	const noZIP = `{"scan_event_code":"3","scan_date_time":"2026-01-02T09:30:00"}`
+	for _, c := range []struct{ name, scans, want string }{
+		{"by instant across zones", pacific + "," + eastern, "12"},
+		{"by wall clock if a zone is unknown", eastern + "," + noZIP + "," + pacific, "231"},
+	} {
+		got, err := lookupReturning(http.StatusOK, `{"data":{"scans":[`+c.scans+`]}}`).tracker().
+			Track(context.Background(), "", testIMb)
+		if err != nil {
+			t.Fatalf("Track: %v", err)
+		}
+		var order strings.Builder
+		for _, e := range got.Events {
+			order.WriteString(e.Substatus)
+		}
+		if order.String() != c.want {
+			t.Errorf("%s: order = %s, want %s", c.name, order.String(), c.want)
 		}
 	}
 }

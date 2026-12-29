@@ -158,9 +158,8 @@ func TestTrackToolkitSample(t *testing.T) {
 		got.Description != "Phase 2 - Destination Processing" {
 		t.Errorf("status = %q %q %q", got.Status, got.Substatus, got.Description)
 	}
-	scanned := time.Date(2018, 6, 6, 11, 44, 32, 0, unknownZone)
-	if !got.LastUpdate.Equal(scanned) || got.LastUpdate.Location().String() != "local" {
-		t.Errorf("LastUpdate = %v, want %v", got.LastUpdate, scanned)
+	if s := got.LastUpdate.Format(time.RFC3339); s != "2018-06-06T11:44:32-07:00" {
+		t.Errorf("LastUpdate = %s, want 11:44:32 in Los Angeles", s)
 	}
 	if got.EstDelivery == nil || got.EstDelivery.Format(time.DateOnly) != "2018-06-04" {
 		t.Errorf("EstDelivery = %v", got.EstDelivery)

@@ -427,6 +427,26 @@ func TestWriteJSON(t *testing.T) {
 	}
 }
 
+func TestWriteJSONTimeZones(t *testing.T) {
+	t.Parallel()
+	for want, in := range map[string]time.Time{
+		`"2026-05-21T10:53:07"`:       time.Date(2026, 5, 21, 10, 53, 7, 0, time.FixedZone("local", 0)),
+		`"2026-05-21T10:53:07.5"`:     time.Date(2026, 5, 21, 10, 53, 7, 500000000, time.FixedZone("local", 0)),
+		`"2026-05-21T10:53:07Z"`:      time.Date(2026, 5, 21, 10, 53, 7, 0, time.UTC),
+		`"2026-05-21T10:53:07-07:00"`: time.Date(2026, 5, 21, 10, 53, 7, 0, time.FixedZone("PDT", -7*3600)),
+	} {
+		var buf bytes.Buffer
+		if err := writeJSON(&buf, &trackage.Tracking{LastUpdate: in, EstDelivery: &in}); err != nil {
+			t.Fatalf("writeJSON: %v", err)
+		}
+		for _, field := range []string{`"last_update": `, `"est_delivery": `} {
+			if !strings.Contains(buf.String(), field+want) {
+				t.Errorf("want %s%s in %s", field, want, buf.String())
+			}
+		}
+	}
+}
+
 func TestOrDashHelpers(t *testing.T) {
 	t.Parallel()
 	if got := orDash(""); got != "-" {

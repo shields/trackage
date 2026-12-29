@@ -22,8 +22,9 @@ Mail barcode (IMb). Containers, trays, the lookup by Mailer ID and serial
 number, and Business Reply Mail are left out.
 
 Facts come from the USPS documents listed under [Sources](#sources), read on
-2026-12-26, unless another source is named. **Nothing here has been checked
-against the live service yet**; §14 lists what such a check has to settle.
+2026-12-26, unless another source is named. **Only the time zone of scans (§8)
+has been checked against the live service**; §14 lists what else such a check
+has to settle.
 
 ---
 
@@ -227,15 +228,47 @@ Codes that trackage keeps as `in_transit`:
 
 | Field                                                                                  | Notes                                                                                            |
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `scan_date_time`                                                                       | `2018-06-06T11:44:32`. No UTC offset, and no document gives the time zone                        |
+| `scan_date_time`                                                                       | `2018-06-06T11:44:32`. No UTC offset; in the facility's time zone, see below                     |
 | `scan_event_code`                                                                      | See §7. A string, but `null` in one container sample                                             |
 | `mail_phase`                                                                           | Text such as `Phase 3c - Destination Sequenced Carrier Sortation` or `PARS Processing`           |
 | `handling_event_type`                                                                  | `A` actual, `AA` assumed actual, `L` logical, `AL` assumed logical. Some samples spell these out |
 | `scan_facility_name`, `scan_facility_city`, `scan_facility_state`, `scan_facility_zip` | Optional. For code 517 the Data Dictionary leaves all but the ZIP empty                          |
 
 The Data Dictionary, which describes the push feeds, says that their scan times
-are in the facility's time zone and carry an offset. The API's are probably in
-the same zone, but no document says so.
+are in the facility's time zone and carry an offset. No document gives the zone
+of the API's times, but they are the same readings without the offset. On
+2026-12-29 the API and a One-Time Query file from the IV-MTR website had 246
+scans of the same 117 pieces in common. Each had the same clock time in both,
+and the file added `-0800`. All were at California facilities, so other time
+zones are unconfirmed.
+
+The adapter finds the facility's zone from `scan_facility_zip`, with the list of
+ZIP Code prefixes in `backend/uspsiv/zones.go`. The list was made on 2026-12-29
+from US government data, which is in the public domain:
+
+- A ZIP Code that has a Census ZIP Code Tabulation Area gets the zone, on the
+  Department of Transportation's
+  [Time Zones](https://www.arcgis.com/home/item.html?id=5cf8b27b6e8d4e809a4414914a09202a)
+  map, of the interior point in the Census
+  [2026 Gazetteer](https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2026_Gazetteer/).
+- In Arizona, only the Navajo Nation observes daylight saving time. A point
+  there, and not in the Hopi Reservation, on the Census
+  [2024 tribal areas map](https://www2.census.gov/geo/tiger/GENZ2024/shp/) gets
+  `America/Denver`, and any other `America/Phoenix`.
+- In 16 ZIP Codes, the interior point and the town are in different zones. They
+  get the zone of the town by
+  [49 CFR part 71](https://www.ecfr.gov/current/title-49/subtitle-A/part-71) or
+  the Arizona rule: 37377, 37419, 42603, 42757, 46968, 57521, 57601, 69161,
+  83522, 83542, 86003, 86034, 86040, 86047, 86512, and 89883.
+- Prefixes 005, 375, 399, and 889 have no Census area. They get the zone of
+  their city in USPS
+  [labeling list L002](https://fast.usps.com/fast/fastApp/resources/labelListFileDetails.action?listCode=L002).
+- These give no zone: overseas military and diplomatic mail; Palau, Micronesia,
+  and the Marshall Islands; and 569 and 888, which L002 does not assign.
+
+Any other ZIP Code without a Census area, such as one for PO boxes only, gets
+the zone of the longest listed prefix. That can be wrong where neighboring ZIP
+Codes are in different zones, as in 373 (Tennessee).
 
 ---
 
@@ -316,7 +349,8 @@ status the table applies.
   token. The toolkit lists no 401 for the lookup.
 - The status and body for a barcode with no data.
 - The status and body for a barcode on a Mailer ID the account has no access to.
-- Whether `scan_date_time` carries a UTC offset.
+- Whether scan times outside the Pacific time zone are also in the facility's
+  zone.
 
 ---
 

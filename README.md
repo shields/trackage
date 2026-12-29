@@ -96,8 +96,10 @@ Administrator (BSA) or a BSA delegate, and it has these limits:
 - `delivered` means that USPS inferred delivery from the carrier's route, and
   appears only for mail submitted with electronic documentation. Other mail
   stays `in_transit` after its last sortation scan.
-- USPS gives scan times without a time zone. The default output marks them
-  `local`; `--json` ends them in `Z`, which here does not mean UTC.
+- USPS gives scan times without a UTC offset. trackage adds the offset of the
+  facility's time zone, which it finds from the facility's ZIP Code. If it
+  cannot, as for overseas military mail, the default output marks the time
+  `local` and `--json` leaves the offset out.
 - It does not return Business Reply Mail.
 - `unknown` means that USPS returned no data. The piece may not have been
   scanned yet, or the barcode may be incomplete, or the USPS lookup may have

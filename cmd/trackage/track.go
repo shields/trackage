@@ -73,8 +73,20 @@ flats, by Intelligent Mail barcode, and needs no carrier.`,
 
 func writeJSON(w io.Writer, v any) error {
 	enc := jsontext.NewEncoder(w, jsontext.Multiline(true), jsontext.WithIndent("  "))
-	// Keep user-facing JSON stable when a command's payload contains maps.
-	return json.MarshalEncode(enc, v, json.Deterministic(true))
+	return json.MarshalEncode(enc, v,
+		// Keep user-facing JSON stable when a command's payload contains maps.
+		json.Deterministic(true),
+		json.WithMarshalers(json.MarshalToFunc(marshalZonelessTime)))
+}
+
+// marshalZonelessTime writes a zoneless time without a UTC offset. It leaves
+// any other time to the default encoding, which would end a zoneless one in
+// "Z".
+func marshalZonelessTime(enc *jsontext.Encoder, t time.Time) error {
+	if !isZoneless(t) {
+		return errors.ErrUnsupported
+	}
+	return enc.WriteToken(jsontext.String(t.Format("2006-01-02T15:04:05.999999999")))
 }
 
 func writePretty(w io.Writer, backend string, t *trackage.Tracking) error {
@@ -115,15 +127,20 @@ func writePretty(w io.Writer, backend string, t *trackage.Tracking) error {
 	return err
 }
 
+// isZoneless reports whether t is a wall-clock value in an unknown zone.
+// Backends tag those with a FixedZone named "local" (TrackingMore v4
+// checkpoint_date, EasyPost datetime when datetime_local is absent,
+// usps_iv scan_date_time when the facility's zone is unknown). We
+// deliberately do not use time.Local — time.Parse aliases that location
+// when a parsed offset matches the user's machine zone, which would mask
+// real carrier-supplied timestamps as zoneless.
+func isZoneless(t time.Time) bool {
+	return t.Location().String() == "local"
+}
+
 // formatTime renders a Tracking timestamp for the pretty CLI output.
-// Backends tag wall-clock values the carrier emitted without a zone
-// with a FixedZone named "local" (TrackingMore v4 checkpoint_date,
-// EasyPost datetime when datetime_local is absent, usps_iv
-// scan_date_time). We deliberately do not use time.Local — time.Parse
-// aliases that location when a parsed offset matches the user's machine
-// zone, which would mask real carrier-supplied timestamps as zoneless.
 func formatTime(t time.Time) string {
-	if t.Location().String() == "local" {
+	if isZoneless(t) {
 		return t.Format("2006-01-02 15:04") + " local"
 	}
 	return t.Format("2006-01-02 15:04 MST")

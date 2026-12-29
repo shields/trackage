@@ -106,6 +106,12 @@ etc.), so the same scan rendered through different backends looks
 self-consistent rather than getting flattened to UTC and then compared
 apples-to-oranges.
 
+A time whose zone is unknown is tagged with a `time.FixedZone("local", 0)`
+sentinel. `track` prints it as `local`, and `track --json` writes it without an
+offset (`"2018-06-06T11:44:32"`). A Go program that encodes a `Tracking` itself
+has to check for the sentinel, because the default encoding ends such a time in
+`Z`.
+
 Each backend ships its own timestamp shape:
 
 - **Shippo** — single field `status_date`, ISO-8601 with `Z`. Always real UTC.
@@ -132,9 +138,14 @@ Each backend ships its own timestamp shape:
   with a literal `Z` tacked on (carrier-local mislabeled as UTC). The adapter
   prefers `datetime_local` and only falls back to `datetime` when the former is
   empty (some test-mode events have no geocode and so no localized value).
-- **USPS Informed Visibility** — single field `scan_date_time`, documented
-  without an offset (`"2018-06-06T11:44:32"`) or a stated time zone. It gets the
-  same `local` sentinel as TrackingMore. An offset, if one is present, is kept.
+- **USPS Informed Visibility** — single field `scan_date_time`, without an
+  offset (`"2018-06-06T11:44:32"`). It is in the time zone of the facility,
+  which the adapter finds from the facility's ZIP Code, so that events in
+  different zones sort correctly. A facility with no ZIP Code, or with one for
+  overseas military mail, gets the same `local` sentinel as TrackingMore. An
+  offset, if one is present, is kept.
+  [`research/usps-iv.md`](research/usps-iv.md) §8 has the evidence for the zone
+  and the source of the ZIP Code list.
 
 ## Credential resolution
 
