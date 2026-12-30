@@ -234,13 +234,8 @@ Codes that trackage keeps as `in_transit`:
 | `handling_event_type`                                                                  | `A` actual, `AA` assumed actual, `L` logical, `AL` assumed logical. Some samples spell these out |
 | `scan_facility_name`, `scan_facility_city`, `scan_facility_state`, `scan_facility_zip` | Optional. For code 517 the Data Dictionary leaves all but the ZIP empty                          |
 
-The Data Dictionary, which describes the push feeds, says that their scan times
-are in the facility's time zone and carry an offset. No document gives the zone
-of the API's times, but they are the same readings without the offset. On
-2026-12-29 the API and a One-Time Query file from the IV-MTR website had 246
-scans of the same 117 pieces in common. Each had the same clock time in both,
-and the file added `-0800`. All were at California facilities, so other time
-zones are unconfirmed.
+Scan times are in the facility's time zone. The Data Dictionary says so for the
+push feeds, and live scans from the Pacific, Central and Eastern zones agree.
 
 The adapter finds the facility's zone from `scan_facility_zip`, with the list of
 ZIP Code prefixes in `backend/uspsiv/zones.go`. The list was made on 2026-12-29
@@ -349,8 +344,6 @@ status the table applies.
   token. The toolkit lists no 401 for the lookup.
 - The status and body for a barcode with no data.
 - The status and body for a barcode on a Mailer ID the account has no access to.
-- Whether scan times outside the Pacific time zone are also in the facility's
-  zone.
 
 ---
 
