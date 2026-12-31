@@ -17,7 +17,7 @@
 // Usage examples:
 //
 //	trackage track 1Z999AA10123456784
-//	trackage track --backend=easypost EZ1000000001
+//	trackage track --backend=easypost EZ1000000001 EZ2000000002
 //	trackage track --json --backend=shippo --carrier=usps 9400111899223067387543
 //	trackage carriers
 //	trackage backends

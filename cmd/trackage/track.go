@@ -26,7 +26,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"msrl.dev/trackage"
+	"msrl.dev/trackage/backend/uspsiv"
 )
+
+var errNotLookedUp = errors.New("not looked up")
 
 func newTrackCmd(cfg config) *cobra.Command {
 	var (
@@ -34,9 +37,14 @@ func newTrackCmd(cfg config) *cobra.Command {
 		apiKey  string
 	)
 	cmd := &cobra.Command{
-		Use:   "track <tracking-number>",
-		Short: "Fetch the latest status of a tracking number",
-		Long: `Fetch the latest status of one tracking number.
+		Use:   "track <tracking-number>...",
+		Short: "Fetch the latest status of tracking numbers",
+		Long: `Fetch the latest status of one or more tracking numbers.
+
+trackage looks the numbers up in order and prints each result as it arrives.
+With --json, each result is a separate JSON object. A failed lookup does not
+stop the later ones, unless usps_iv cannot log in or the backend limits the
+request rate. The errors are printed at the end, and the exit status is then 1.
 
 If --carrier is omitted, trackage runs its local detector first. If the
 detector can't identify the carrier and the chosen backend supports
@@ -44,28 +52,46 @@ auto-detect (EasyPost, 17Track, TrackingMore), the backend will try to
 infer it. Shippo requires an explicit carrier and will return an error
 otherwise. USPS Informed Visibility (usps_iv) tracks only USPS letters and
 flats, by Intelligent Mail barcode, and needs no carrier.`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			number := args[0]
 			ctx := cmd.Context()
 			tracker, _, err := resolveBackend(ctx, stringFlag(cmd, "backend"), apiKey, cfg)
 			if err != nil {
 				return err
 			}
 
-			result, err := tracker.Track(ctx, carrier, number)
-			if err != nil {
-				return friendlyBackendError(tracker.Name(), err)
+			out := cmd.OutOrStdout()
+			write := func(result *trackage.Tracking) error {
+				return writePretty(out, tracker.Name(), result)
+			}
+			if boolFlag(cmd, "json") {
+				write = func(result *trackage.Tracking) error { return writeJSON(out, result) }
 			}
 
-			out := cmd.OutOrStdout()
-			if boolFlag(cmd, "json") {
-				return writeJSON(out, result)
+			var errs []error
+			for i, number := range args {
+				result, err := tracker.Track(ctx, carrier, number)
+				if err == nil {
+					if err = write(result); err != nil {
+						return errors.Join(append(errs, err)...)
+					}
+					continue
+				}
+				errs = append(errs, fmt.Errorf("%s: %w", number, friendlyBackendError(tracker.Name(), err)))
+				// Each later number would log in again, and repeated failed logins
+				// could lock the account.
+				if errors.Is(err, uspsiv.ErrLogin) || errors.Is(err, trackage.ErrRateLimited) {
+					if rest := len(args) - i - 1; rest > 0 {
+						errs = append(errs, fmt.Errorf("stopped with %d more %w", rest, errNotLookedUp))
+					}
+					break
+				}
 			}
-			return writePretty(out, tracker.Name(), result)
+			return errors.Join(errs...)
 		},
 	}
-	cmd.Flags().StringVarP(&carrier, "carrier", "c", "", "carrier hint (canonical id or backend-native code)")
+	cmd.Flags().StringVarP(&carrier, "carrier", "c", "",
+		"carrier hint for every number (canonical id or backend-native code)")
 	cmd.Flags().StringVar(&apiKey, "api-key", "",
 		"API key, or username:password for usps_iv (defaults to env var, creds_store, or config.toml)")
 	return cmd

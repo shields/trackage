@@ -311,8 +311,11 @@ func TestErrors(t *testing.T) {
 			if !errors.Is(apiErr.Cause, c.wantCause) {
 				t.Errorf("Cause = %v, want %v", apiErr.Cause, c.wantCause)
 			}
-			if err.Error() != c.wantMessage {
-				t.Errorf("error = %q, want %q", err, c.wantMessage)
+			if apiErr.Error() != c.wantMessage {
+				t.Errorf("error = %q, want %q", apiErr, c.wantMessage)
+			}
+			if got, want := errors.Is(err, ErrLogin), c.usps.lookups == 0; got != want {
+				t.Errorf("is ErrLogin = %t, want %t: %v", got, want, err)
 			}
 		})
 	}

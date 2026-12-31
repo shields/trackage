@@ -89,7 +89,9 @@ API key. The credential chain below holds one string per backend, so for
 adapter logs in on a `Tracker`'s first lookup and again shortly before the token
 expires. `Track` does not retry after USPS rejects a token or password, since
 repeated failures could lock the account. It does not remember the rejection
-either, so each later `Track` with a wrong password sends it again.
+either, so each later `Track` with a wrong password sends it again. The `track`
+command therefore skips its remaining numbers after `ErrLogin`, which marks any
+failed login.
 
 ## CLI output format is explicit, never inferred
 

@@ -52,7 +52,8 @@ skip `--backend=` on every call.
 Other commands:
 
 ```sh
-trackage track --json …       # machine-readable output
+trackage track 1Z… 1Z…        # look up several numbers in one run
+trackage track --json …       # machine-readable output, one object per number
 trackage carriers             # canonical carriers and how each backend names them
 trackage backends             # supported backends and their API-key env vars
 trackage detect 1Z999…        # try the local carrier detector on a number
@@ -86,7 +87,10 @@ trackage login usps_iv        # asks for username:password
 trackage track --backend=usps_iv 0024310753219160736237660321839
 ```
 
-It needs a USPS
+To look up several pieces, pass all their barcodes in one run, which signs in to
+USPS once. USPS can reject the sign-ins of many runs in quick succession.
+
+The backend needs a USPS
 [Business Customer Gateway](https://gateway.usps.com/eAdmin/view/signin) account
 that holds the Informed Visibility (IV-MTR) service as its Business Service
 Administrator (BSA) or a BSA delegate, and it has these limits:

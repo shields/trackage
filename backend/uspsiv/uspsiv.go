@@ -73,6 +73,10 @@ const (
 // Mail barcode: 20 digits, or 25, 29, or 31 with the routing ZIP Code.
 var ErrInvalidIMb = errors.New("usps_iv: want an Intelligent Mail barcode of 20, 25, 29, or 31 digits, without spaces")
 
+// ErrLogin is returned, with the cause, when USPS cannot be signed in to for any
+// reason. The next Track sends the password again.
+var ErrLogin = errors.New("usps_iv: login failed")
+
 var reIMb = regexp.MustCompile(`^(?:[0-9]{20}|[0-9]{25}|[0-9]{29}|[0-9]{31})$`)
 
 // unknownZone tags a scan time that has no UTC offset, from a facility whose
@@ -148,8 +152,8 @@ func (*Tracker) Name() string { return backendName }
 // route: nobody scanned the piece at the address.
 //
 // If USPS rejects the password or the token, Track returns trackage.ErrAuth and
-// does not retry, but the next Track logs in again. Do not keep calling it with
-// a wrong password, since repeated failed logins could lock the account.
+// does not retry, but the next Track logs in again. Do not keep calling it after
+// ErrLogin, since repeated failed logins could lock the account.
 func (t *Tracker) Track(ctx context.Context, carrier, number string) (*trackage.Tracking, error) {
 	if carrier != "" && carrier != trackage.CarrierUSPS {
 		return nil, fmt.Errorf("usps_iv: %w (%s)", trackage.ErrUnsupportedCarrier, carrier)
@@ -215,7 +219,7 @@ func (t *Tracker) token(ctx context.Context) (string, error) {
 	}
 	reply, err := t.login(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrLogin, err)
 	}
 	t.accessToken = reply.AccessToken
 	// Round(0) drops the monotonic clock reading, which can stand still while

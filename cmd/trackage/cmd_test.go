@@ -17,15 +17,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"msrl.dev/trackage"
+	"msrl.dev/trackage/backend/uspsiv"
 )
 
 // runRoot executes a fresh root command with the supplied args and
@@ -256,10 +259,16 @@ func TestTrackCmdMissingAPIKey(t *testing.T) {
 type fakeTracker struct {
 	tracking *trackage.Tracking
 	err      error
+	errs     map[string]error // by tracking number, in place of err
+	tracked  []string
 }
 
 func (*fakeTracker) Name() string { return "fake" }
-func (f *fakeTracker) Track(_ context.Context, _, _ string) (*trackage.Tracking, error) {
+func (f *fakeTracker) Track(_ context.Context, _, number string) (*trackage.Tracking, error) {
+	f.tracked = append(f.tracked, number)
+	if err, ok := f.errs[number]; ok {
+		return nil, err
+	}
 	return f.tracking, f.err
 }
 
@@ -318,6 +327,86 @@ func TestTrackCmdTrackerError(t *testing.T) {
 		t.Errorf("stderr = %q", stderr)
 	}
 }
+
+//nolint:paralleltest // mutates package-level backendRegistry and env vars
+func TestTrackCmdSeveralNumbers(t *testing.T) {
+	timeout := errors.New("timeout")
+	for _, tc := range []struct {
+		name    string
+		errs    map[string]error
+		tracked []string
+		stderr  string
+	}{
+		{"all found", nil, []string{"1", "2", "3"}, ""},
+		{
+			"a failure does not stop the rest",
+			map[string]error{"1": timeout, "3": trackage.ErrNotFound},
+			[]string{"1", "2", "3"},
+			"trackage: 1: fake: timeout\n3: fake: tracking number not found: trackage: tracking number not found\n",
+		},
+		{
+			"a failed login stops the rest",
+			map[string]error{"1": trackage.ErrAuth, "2": uspsiv.ErrLogin},
+			[]string{"1", "2"},
+			"trackage: 1: fake: authentication failed (check the API key and its permissions): " +
+				trackage.ErrAuth.Error() + "\n" +
+				"2: fake: usps_iv: login failed\n" +
+				"stopped with 1 more not looked up\n",
+		},
+		{
+			"a rate limit on the last number leaves none",
+			map[string]error{"3": trackage.ErrRateLimited},
+			[]string{"1", "2", "3"},
+			"trackage: 3: fake: rate limited (back off and retry): " + trackage.ErrRateLimited.Error() + "\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ft := &fakeTracker{tracking: sampleTracking(), errs: tc.errs}
+			withFakeBackend(t, ft)
+			stdout, stderr, code := runRoot(t, "track", "--json", "1", "2", "3")
+			if wantCode := min(len(tc.errs), 1); code != wantCode {
+				t.Errorf("exit code = %d, want %d", code, wantCode)
+			}
+			if stderr != tc.stderr {
+				t.Errorf("stderr = %q, want %q", stderr, tc.stderr)
+			}
+			if !slices.Equal(ft.tracked, tc.tracked) {
+				t.Errorf("tracked %q, want %q", ft.tracked, tc.tracked)
+			}
+			dec := jsontext.NewDecoder(strings.NewReader(stdout))
+			for range len(tc.tracked) - len(tc.errs) {
+				var got trackage.Tracking
+				if err := json.UnmarshalDecode(dec, &got); err != nil {
+					t.Fatalf("unmarshal: %v\nstdout=%q", err, stdout)
+				}
+			}
+			if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+				t.Errorf("after the last result: %v, want EOF", err)
+			}
+		})
+	}
+}
+
+//nolint:paralleltest // mutates package-level backendRegistry and env vars
+func TestTrackCmdWriteError(t *testing.T) {
+	ft := &fakeTracker{tracking: sampleTracking()}
+	withFakeBackend(t, ft)
+	root := newRoot(config{})
+	root.SetArgs([]string{"track", "1", "2"})
+	root.SetOut(errWriter{})
+	if err := root.Execute(); !errors.Is(err, errWrite) {
+		t.Errorf("err = %v, want %v", err, errWrite)
+	}
+	if want := []string{"1"}; !slices.Equal(ft.tracked, want) {
+		t.Errorf("tracked %q, want %q", ft.tracked, want)
+	}
+}
+
+var errWrite = errors.New("write failed")
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func sampleTracking() *trackage.Tracking {
 	now := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
